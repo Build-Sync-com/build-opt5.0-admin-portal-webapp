@@ -1,5 +1,6 @@
-import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { Navigate, NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { BuildingIcon, HardHatIcon, HomeIcon, LogoutIcon, PlanIcon, WalletIcon } from '../components/icons'
+import { useAuth } from '../context/AuthContext'
 import { PlanningProvider } from '../context/PlanningContext'
 import { SitesProvider } from '../context/SitesContext'
 
@@ -12,6 +13,15 @@ const NAV_ITEMS = [
 
 export default function DashboardLayout() {
   const navigate = useNavigate()
+  const { user, loading, signOut } = useAuth()
+
+  if (loading) return null
+  if (!user) return <Navigate to="/" replace />
+
+  const handleLogout = async () => {
+    await signOut()
+    navigate('/', { replace: true })
+  }
 
   return (
     <SitesProvider>
@@ -45,7 +55,7 @@ export default function DashboardLayout() {
           <div className="shrink-0 border-t border-gray-200 p-3">
             <button
               type="button"
-              onClick={() => navigate('/')}
+              onClick={handleLogout}
               className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-gray-600 transition hover:bg-gray-50"
             >
               <LogoutIcon className="h-5 w-5" />
@@ -60,7 +70,7 @@ export default function DashboardLayout() {
               <span className="flex h-6 w-6 items-center justify-center rounded-md bg-brand text-white">
                 <HardHatIcon className="h-3.5 w-3.5" />
               </span>
-              <span className="text-sm font-medium text-slate-900">Admin</span>
+              <span className="text-sm font-medium text-slate-900">{user.username}</span>
             </div>
           </header>
 
