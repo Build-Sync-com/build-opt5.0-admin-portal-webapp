@@ -1,30 +1,26 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Navigate, useNavigate } from 'react-router-dom'
 import { ChevronLeftIcon, EyeIcon, EyeOffIcon, HardHatIcon, LockIcon, UserIcon } from '../components/icons'
+import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
+import { completeNewPassword, signIn } from '../lib/auth'
 
-// Frontend-only stub. Swap this for a real API call when the backend is ready.
-// Resolves on valid demo credentials, rejects with a tagged reason otherwise.
-// Credentials come from .env.local (gitignored), so nothing sensitive is committed -
-// see .env.example for the variable names.
-const DEMO_USERNAME = import.meta.env.VITE_DEMO_USERNAME
-const DEMO_PASSWORD = import.meta.env.VITE_DEMO_PASSWORD
-
-function signIn({ username, password }) {
-  return new Promise((resolve, reject) => {
-    setTimeout(() => {
-      if (username === DEMO_USERNAME && password === DEMO_PASSWORD) {
-        resolve({ username })
-      } else {
-        reject(new Error('invalid_credentials'))
-      }
-    }, 700)
-  })
+function errorMessage(err) {
+  if (err.message === 'not_admin') return 'This account cannot use the admin portal.'
+  if (err.code === 'NotAuthorizedException') return 'Invalid username or password.'
+  if (err.code === 'InvalidPasswordException') return err.message
+  if (err.code === 'TooManyRequestsException') return 'Too many attempts. Please wait and try again.'
+  return 'Unable to sign in. Please try again.'
 }
 
 export default function SignInPage() {
   const navigate = useNavigate()
   const toast = useToast()
+  const { user, loading, startSession } = useAuth()
+  // Set when Cognito asks a new user to replace their temporary password.
+  const [challenge, setChallenge] = useState(null)
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [keepSignedIn, setKeepSignedIn] = useState(true)
   const [username, setUsername] = useState('')
@@ -57,19 +53,51 @@ export default function SignInPage() {
 
     setIsSubmitting(true)
     try {
-      await signIn({ username: trimmedUsername, password })
-      setUsername(trimmedUsername)
-      toast.success('Login successful. Redirecting...')
-      navigate('/dashboard')
-    } catch (err) {
-      if (err instanceof Error && err.message === 'invalid_credentials') {
-        toast.error('Invalid username or password.')
-      } else {
-        toast.error('Unable to sign in. Please try again.')
+      const result = await signIn(trimmedUsername, password, keepSignedIn)
+      if (result.challenge) {
+        setChallenge(result.challenge)
+        setPassword('')
+        setIsSubmitting(false)
+        return
       }
+      finishSignIn(result.session)
+    } catch (err) {
+      toast.error(errorMessage(err))
       setIsSubmitting(false)
     }
   }
+
+  const handleNewPassword = async (e) => {
+    e.preventDefault()
+    if (isSubmitting) return
+
+    const nextErrors = {}
+    if (!newPassword) nextErrors.newPassword = 'New password is required.'
+    else if (newPassword !== confirmPassword) nextErrors.confirmPassword = 'Passwords do not match.'
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors)
+      return
+    }
+
+    setIsSubmitting(true)
+    try {
+      finishSignIn(await completeNewPassword(challenge, newPassword))
+    } catch (err) {
+      // The challenge session expires after a few minutes; start again.
+      if (err.code === 'NotAuthorizedException') setChallenge(null)
+      toast.error(errorMessage(err))
+      setIsSubmitting(false)
+    }
+  }
+
+  const finishSignIn = (session) => {
+    startSession(session)
+    toast.success('Login successful. Redirecting...')
+    navigate('/dashboard', { replace: true })
+  }
+
+  if (loading) return null
+  if (user) return <Navigate to="/dashboard" replace />
 
   return (
     <div className="relative isolate min-h-screen overflow-hidden bg-white">
@@ -102,6 +130,54 @@ export default function SignInPage() {
               <span className="text-sm font-medium text-brand">Change</span>
             </div>
 
+            {challenge ? (
+              <>
+                <h1 className="text-2xl font-semibold text-slate-900">Set a new password</h1>
+                <p className="mt-1 text-sm text-gray-500">
+                  First sign-in for {challenge.username}. Choose a password with at least 8 characters, upper and
+                  lower case letters and a number.
+                </p>
+
+                <form onSubmit={handleNewPassword} noValidate className="mt-8 space-y-5">
+                  {[
+                    ['newPassword', 'New password', newPassword, setNewPassword],
+                    ['confirmPassword', 'Confirm new password', confirmPassword, setConfirmPassword],
+                  ].map(([field, label, value, setter]) => (
+                    <div key={field}>
+                      <label htmlFor={field} className="mb-1.5 block text-sm font-medium text-gray-600">
+                        {label}
+                      </label>
+                      <div className="relative">
+                        <LockIcon className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" />
+                        <input
+                          id={field}
+                          type="password"
+                          autoComplete="new-password"
+                          value={value}
+                          onChange={handleChange(setter, field)}
+                          aria-invalid={Boolean(errors[field])}
+                          className={`w-full rounded-lg border py-2.5 pl-10 pr-3 text-sm text-slate-900 focus:outline-none focus:ring-2 ${
+                            errors[field]
+                              ? 'border-red-400 focus:border-red-400 focus:ring-red-100'
+                              : 'border-gray-300 focus:border-brand focus:ring-brand/20'
+                          }`}
+                        />
+                      </div>
+                      {errors[field] && <p className="mt-1.5 text-sm text-red-600">{errors[field]}</p>}
+                    </div>
+                  ))}
+
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="flex w-full items-center justify-center rounded-lg bg-brand py-2.5 text-sm font-semibold text-white transition hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-70"
+                  >
+                    {isSubmitting ? 'Saving...' : 'Set password and sign in'}
+                  </button>
+                </form>
+              </>
+            ) : (
+            <>
             <h1 className="text-2xl font-semibold text-slate-900">Sign in to your account</h1>
             <p className="mt-1 text-sm text-gray-500">Enter the username and password.</p>
 
@@ -207,6 +283,8 @@ export default function SignInPage() {
                 {isSubmitting ? 'Signing in...' : 'Sign in'}
               </button>
             </form>
+            </>
+            )}
           </div>
         </main>
       </div>

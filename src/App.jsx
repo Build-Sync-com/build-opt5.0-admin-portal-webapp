@@ -1,4 +1,5 @@
 import { BrowserRouter, Route, Routes } from 'react-router-dom'
+import { AuthProvider } from './context/AuthContext'
 import { ConfirmProvider } from './context/ConfirmContext'
 import { ToastProvider } from './context/ToastContext'
 import DashboardLayout from './layouts/DashboardLayout'
@@ -14,6 +15,7 @@ import SitesListPage from './pages/sites/SitesListPage'
 
 function App() {
   return (
+    <AuthProvider>
     <ToastProvider>
       <ConfirmProvider>
         <BrowserRouter>
@@ -34,6 +36,7 @@ function App() {
         </BrowserRouter>
       </ConfirmProvider>
     </ToastProvider>
+    </AuthProvider>
   )
 }
 
