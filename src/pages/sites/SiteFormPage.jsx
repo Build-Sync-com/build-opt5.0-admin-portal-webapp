@@ -2,16 +2,8 @@ import { Fragment, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useSites } from '../../context/SitesContext'
 import { useToast } from '../../context/ToastContext'
-import {
-  COUNTRIES,
-  PROJECT_TYPES,
-  SITE_STATUSES,
-  SL_DISTRICTS,
-  SL_PROVINCES,
-  calculateDuration,
-  generateProjectId,
-  getPhonePlaceholder,
-} from '../../data/sites'
+import { CURRENCIES, getCurrencySymbol, getDefaultCurrency, getLocationFields } from '../../data/countries'
+import { COUNTRIES, PROJECT_TYPES, SITE_STATUSES, calculateDuration, getPhonePlaceholder } from '../../data/sites'
 
 const EMPTY_FORM = {
   name: '',
@@ -25,6 +17,7 @@ const EMPTY_FORM = {
   district: '',
   province: '',
   country: 'Sri Lanka',
+  currency: 'LKR',
   startDate: '',
   completionDate: '',
   initialContractValue: '',
@@ -57,6 +50,7 @@ const FIELD_STEP = {
   country: 2,
   startDate: 3,
   completionDate: 3,
+  currency: 3,
   initialContractValue: 3,
   telephone: 3,
   siteEmail: 3,
@@ -105,22 +99,35 @@ export default function SiteFormPage() {
     )
   }
 
-  const projectId = existingSite?.projectId || generateProjectId(sites.length)
+  const projectId = existingSite?.projectId || 'Given when created'
   const duration = calculateDuration(form.startDate, form.completionDate)
 
-  const isSriLanka = form.country === 'Sri Lanka'
+  const location = getLocationFields(form.country)
+  const areaOptions = location.area?.optionsFor?.(form.province) ?? location.area?.options
 
   const handleChange = (field) => (e) => {
     setForm((prev) => ({ ...prev, [field]: e.target.value }))
     if (errors[field]) setErrors((prev) => ({ ...prev, [field]: undefined }))
   }
 
-  // Province/District meaning changes with the country (SL dropdowns vs. free text),
-  // so clear them whenever the country changes to avoid stale values.
+  // The location fields and currency depend on the country, so reset them when it changes.
   const handleCountryChange = (e) => {
     const country = e.target.value
-    setForm((prev) => ({ ...prev, country, province: '', district: '' }))
+    setForm((prev) => ({
+      ...prev,
+      country,
+      province: '',
+      district: '',
+      currency: getDefaultCurrency(country) || prev.currency,
+    }))
     setErrors((prev) => ({ ...prev, country: undefined, province: undefined, district: undefined }))
+  }
+
+  // Sri Lanka districts depend on the province, so clear the district when the province changes.
+  const handleProvinceChange = (e) => {
+    const province = e.target.value
+    setForm((prev) => ({ ...prev, province, district: location.area?.optionsFor ? '' : prev.district }))
+    setErrors((prev) => ({ ...prev, province: undefined }))
   }
 
   const validateStep1 = (values) => {
@@ -165,9 +172,12 @@ export default function SiteFormPage() {
     else if (values.siteAddress.trim().length > 200) next.siteAddress = 'Site address must be 200 characters or fewer.'
     if (!values.city.trim()) next.city = 'City is required.'
     else if (values.city.trim().length > 80) next.city = 'City must be 80 characters or fewer.'
-    if (!values.district) next.district = 'District is required.'
-    if (!values.province) next.province = 'Province is required.'
     if (!values.country) next.country = 'Country is required.'
+    const fields = getLocationFields(values.country)
+    if (fields.region?.required && !values.province.trim()) next.province = `${fields.region.label} is required.`
+    if (fields.area?.required && !values.district.trim()) next.district = `${fields.area.label} is required.`
+    if (values.province.trim().length > 80) next.province = 'Must be 80 characters or fewer.'
+    if (values.district.trim().length > 80) next.district = 'Must be 80 characters or fewer.'
     return next
   }
 
@@ -180,6 +190,8 @@ export default function SiteFormPage() {
     } else if (values.startDate && values.completionDate < values.startDate) {
       next.completionDate = 'Completion date cannot be before the start date.'
     }
+
+    if (!values.currency) next.currency = 'Currency is required.'
 
     if (values.initialContractValue === '') {
       next.initialContractValue = 'Initial contract value is required.'
@@ -257,6 +269,8 @@ export default function SiteFormPage() {
       consultantName: form.consultantName.trim(),
       siteAddress: form.siteAddress.trim(),
       city: form.city.trim(),
+      province: location.region ? form.province.trim() : '',
+      district: location.area ? form.district.trim() : '',
       telephone: form.telephone.trim(),
       siteEmail: form.siteEmail.trim(),
       description: form.description.trim(),
@@ -269,12 +283,16 @@ export default function SiteFormPage() {
         await updateSite(siteId, payload)
         toast.success(`"${payload.name}" updated successfully.`)
       } else {
-        await addSite({ ...payload, projectId })
-        toast.success(`"${payload.name}" created successfully.`)
+        const created = await addSite(payload)
+        toast.success(`"${payload.name}" created as ${created.projectId}.`)
       }
       navigate('/dashboard/sites')
-    } catch {
-      toast.error(isEditMode ? 'Failed to update the project. Please try again.' : 'Failed to create the project. Please try again.')
+    } catch (err) {
+      // 400 means the backend rejected a field; show its message.
+      const fallback = isEditMode
+        ? 'Failed to update the project. Please try again.'
+        : 'Failed to create the project. Please try again.'
+      toast.error(err?.status === 400 ? err.message : fallback)
       setIsSubmitting(false)
     }
   }
@@ -479,59 +497,73 @@ export default function SiteFormPage() {
               {fieldError('city')}
             </div>
 
-            <div>
-              <label htmlFor="province" className="mb-1.5 block text-sm font-medium text-gray-600">
-                Province
-              </label>
-              {isSriLanka ? (
-                <select id="province" value={form.province} onChange={handleChange('province')} className={inputClass('province')}>
-                  <option value="">Select province</option>
-                  {SL_PROVINCES.map((p) => (
-                    <option key={p} value={p}>
-                      {p}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  id="province"
-                  type="text"
-                  maxLength={80}
-                  value={form.province}
-                  onChange={handleChange('province')}
-                  placeholder="Enter province / state / region"
-                  className={inputClass('province')}
-                />
-              )}
-              {fieldError('province')}
-            </div>
+            {location.region && (
+              <div>
+                <label htmlFor="province" className="mb-1.5 block text-sm font-medium text-gray-600">
+                  {location.region.label}
+                </label>
+                {location.region.options ? (
+                  <select id="province" value={form.province} onChange={handleProvinceChange} className={inputClass('province')}>
+                    <option value="">Select {location.region.label.toLowerCase()}</option>
+                    {location.region.options.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    id="province"
+                    type="text"
+                    maxLength={80}
+                    value={form.province}
+                    onChange={handleProvinceChange}
+                    placeholder={`Enter ${location.region.label.toLowerCase()}`}
+                    className={inputClass('province')}
+                  />
+                )}
+                {fieldError('province')}
+              </div>
+            )}
 
-            <div>
-              <label htmlFor="district" className="mb-1.5 block text-sm font-medium text-gray-600">
-                District
-              </label>
-              {isSriLanka ? (
-                <select id="district" value={form.district} onChange={handleChange('district')} className={inputClass('district')}>
-                  <option value="">Select district</option>
-                  {SL_DISTRICTS.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
+            {location.area && (
+              <div>
+                <label htmlFor="district" className="mb-1.5 block text-sm font-medium text-gray-600">
+                  {location.area.label}
+                </label>
+                {areaOptions ? (
+                  <select
+                    id="district"
+                    value={form.district}
+                    onChange={handleChange('district')}
+                    disabled={areaOptions.length === 0}
+                    className={inputClass('district')}
+                  >
+                    <option value="">
+                      {areaOptions.length === 0
+                        ? `Select ${location.region.label.toLowerCase()} first`
+                        : `Select ${location.area.label.toLowerCase()}`}
                     </option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  id="district"
-                  type="text"
-                  maxLength={80}
-                  value={form.district}
-                  onChange={handleChange('district')}
-                  placeholder="Enter district / area"
-                  className={inputClass('district')}
-                />
-              )}
-              {fieldError('district')}
-            </div>
+                    {areaOptions.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    id="district"
+                    type="text"
+                    maxLength={80}
+                    value={form.district}
+                    onChange={handleChange('district')}
+                    placeholder={`Enter ${location.area.label.toLowerCase()}`}
+                    className={inputClass('district')}
+                  />
+                )}
+                {fieldError('district')}
+              </div>
+            )}
           </div>
         )}
 
@@ -577,8 +609,23 @@ export default function SiteFormPage() {
             </div>
 
             <div>
+              <label htmlFor="currency" className="mb-1.5 block text-sm font-medium text-gray-600">
+                Currency
+              </label>
+              <select id="currency" value={form.currency} onChange={handleChange('currency')} className={inputClass('currency')}>
+                <option value="">Select currency</option>
+                {CURRENCIES.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+              {fieldError('currency')}
+            </div>
+
+            <div>
               <label htmlFor="initialContractValue" className="mb-1.5 block text-sm font-medium text-gray-600">
-                Initial Contract Value (LKR)
+                Initial Contract Value{form.currency ? ` (${getCurrencySymbol(form.currency)})` : ''}
               </label>
               <input
                 id="initialContractValue"
@@ -608,7 +655,7 @@ export default function SiteFormPage() {
               {fieldError('telephone')}
             </div>
 
-            <div className="sm:col-span-2">
+            <div>
               <label htmlFor="siteEmail" className="mb-1.5 block text-sm font-medium text-gray-600">
                 Site Email
               </label>
