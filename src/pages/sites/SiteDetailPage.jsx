@@ -4,6 +4,7 @@ import { PencilIcon, TrashIcon } from '../../components/icons'
 import { useConfirm } from '../../context/ConfirmContext'
 import { useSites } from '../../context/SitesContext'
 import { useToast } from '../../context/ToastContext'
+import { formatMoney, getLocationFields } from '../../data/countries'
 import {
   COUNTRIES,
   COUNTRY_DIAL_CODES,
@@ -66,6 +67,8 @@ export default function SiteDetailPage() {
       </div>
     )
   }
+
+  const location = getLocationFields(site.country)
 
   const handleDelete = async () => {
     const confirmed = await confirm({
@@ -299,14 +302,18 @@ export default function SiteDetailPage() {
                 <dt className="text-sm text-gray-500">Site Address</dt>
                 <dd className="mt-1 text-sm font-medium text-slate-900">{getFullAddress(site) || '—'}</dd>
               </div>
-              <div>
-                <dt className="text-sm text-gray-500">District</dt>
-                <dd className="mt-1 text-sm font-medium text-slate-900">{site.district || '—'}</dd>
-              </div>
-              <div>
-                <dt className="text-sm text-gray-500">Province</dt>
-                <dd className="mt-1 text-sm font-medium text-slate-900">{site.province || '—'}</dd>
-              </div>
+              {location.area && (
+                <div>
+                  <dt className="text-sm text-gray-500">{location.area.label}</dt>
+                  <dd className="mt-1 text-sm font-medium text-slate-900">{site.district || '—'}</dd>
+                </div>
+              )}
+              {location.region && (
+                <div>
+                  <dt className="text-sm text-gray-500">{location.region.label}</dt>
+                  <dd className="mt-1 text-sm font-medium text-slate-900">{site.province || '—'}</dd>
+                </div>
+              )}
               <div>
                 <dt className="text-sm text-gray-500">Country</dt>
                 <dd className="mt-1 text-sm font-medium text-slate-900">{site.country || '—'}</dd>
@@ -334,7 +341,7 @@ export default function SiteDetailPage() {
               <div>
                 <dt className="text-sm text-gray-500">Initial Contract Value</dt>
                 <dd className="mt-1 text-sm font-medium text-slate-900">
-                  {site.initialContractValue ? `LKR ${Number(site.initialContractValue).toLocaleString()}` : '—'}
+                  {formatMoney(site.initialContractValue, site.currency)}
                 </dd>
               </div>
               <div>
