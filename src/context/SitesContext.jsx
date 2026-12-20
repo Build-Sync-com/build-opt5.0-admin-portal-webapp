@@ -43,6 +43,11 @@ export function SitesProvider({ children }) {
         const saved = await apiFetch(`/sites/${id}`, { method: 'PUT', body: updates })
         setSites((prev) => prev.map((site) => (site.id === id ? withUsers(saved, site) : site)))
       },
+      // Holidays are saved on the site (used by Planning).
+      saveHolidays: async (id, holidays) => {
+        const saved = await apiFetch(`/sites/${id}/holidays`, { method: 'PUT', body: { holidays } })
+        setSites((prev) => prev.map((site) => (site.id === id ? { ...site, holidays: saved.holidays } : site)))
+      },
       deleteSite: async (id) => {
         await apiFetch(`/sites/${id}`, { method: 'DELETE' })
         setSites((prev) => prev.filter((site) => site.id !== id))

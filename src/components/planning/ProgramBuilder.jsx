@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { ChevronDownIcon, ChevronRightIcon, PencilIcon, PlusIcon, TrashIcon } from '../icons'
 import { useConfirm } from '../../context/ConfirmContext'
-import { usePlanning } from '../../context/PlanningContext'
+import { usePlanning, useSitePlan } from '../../context/PlanningContext'
 import { useToast } from '../../context/ToastContext'
 import {
   LEAF_LEVEL,
@@ -33,11 +33,11 @@ function getLevelStyle(level) {
 // Start Date and a working-day Duration; parent tasks derive Start/Finish/
 // Duration automatically from their descendants via the working-day calendar.
 export default function ProgramBuilder({ siteId }) {
-  const { getPlan, addTask, updateTask, deleteTask } = usePlanning()
+  const { addTask, updateTask, deleteTask } = usePlanning()
   const confirm = useConfirm()
   const toast = useToast()
 
-  const plan = getPlan(siteId)
+  const plan = useSitePlan(siteId)
   const tasks = plan.tasks
   const holidays = useMemo(() => new Set(plan.holidays), [plan.holidays])
   const root = useMemo(() => tasks.find((t) => t.parentId === null) ?? null, [tasks])
@@ -143,6 +143,14 @@ export default function ProgramBuilder({ siteId }) {
     } catch {
       toast.error('Failed to delete. Please try again.')
     }
+  }
+
+  if (!plan.loaded) {
+    return (
+      <p className={'mt-6 text-sm ' + (plan.error ? 'text-red-600' : 'text-gray-500')}>
+        {plan.error ? 'Failed to load the program. Please refresh the page.' : 'Loading program...'}
+      </p>
+    )
   }
 
   // --- Empty state: no Main Task yet -----------------------------------------

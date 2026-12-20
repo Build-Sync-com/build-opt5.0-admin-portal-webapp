@@ -1,7 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ChevronLeftIcon, ChevronRightIcon, TrashIcon } from '../icons'
-import { useConfirm } from '../../context/ConfirmContext'
-import { usePlanning } from '../../context/PlanningContext'
+import { usePlanning, useSitePlan } from '../../context/PlanningContext'
 import { useToast } from '../../context/ToastContext'
 import {
   MONTH_LABELS,
@@ -26,18 +25,15 @@ function describeWeekdays(weekdaySet) {
   return days.map((d) => FULL_WEEKDAYS[d]).join(' & ')
 }
 
-// Phase 2 — Working Calendar / Holidays.
-// A month-grid calendar where the Planning Engineer toggles holidays
-// (non-working days) by clicking dates, plus a side panel listing the
-// configured holidays with remove / bulk actions. The stored holiday list is
-// what the scheduling engine uses to skip non-working days. Bulk actions mark
-// the company's recurring rest day(s) — any selected weekday(s), not just
-// Sundays — for the viewed month or across the whole program span (the latter
-// derived from the task schedule roll-up).
+// Working calendar: click dates to mark holidays (days that don't count as work days).
+// Changes stay as a draft until Save; Discard drops them.
 export default function WorkingCalendar({ siteId }) {
-  const { getPlan, addHoliday, addHolidays, removeHoliday, clearHolidays } = usePlanning()
-  const confirm = useConfirm()
+  const { saveHolidays } = usePlanning()
+  const plan = useSitePlan(siteId)
   const toast = useToast()
+  // Unsaved holiday list, or null when nothing changed.
+  const [draft, setDraft] = useState(null)
+  const [saving, setSaving] = useState(false)
 
   const today = todayISO()
   const [viewYear, setViewYear] = useState(() => new Date().getFullYear())
@@ -55,8 +51,32 @@ export default function WorkingCalendar({ siteId }) {
     })
   }
 
-  const plan = getPlan(siteId)
-  const holidaySet = useMemo(() => new Set(plan.holidays), [plan.holidays])
+  const holidays = draft ?? plan.holidays
+  const holidaySet = useMemo(() => new Set(holidays), [holidays])
+  const dirty = draft !== null && draft.join() !== plan.holidays.join()
+
+  const changeHolidays = (list) => setDraft(Array.from(new Set(list)).sort())
+
+  // Warn before closing the browser tab with unsaved changes.
+  useEffect(() => {
+    if (!dirty) return
+    const warn = (e) => e.preventDefault()
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
+
+  const handleSave = async () => {
+    setSaving(true)
+    try {
+      await saveHolidays(siteId, holidays)
+      setDraft(null)
+      toast.success('Calendar saved.')
+    } catch {
+      toast.error('Could not save the calendar. Please try again.')
+    } finally {
+      setSaving(false)
+    }
+  }
   const weeks = useMemo(() => buildMonthGrid(viewYear, viewMonth), [viewYear, viewMonth])
 
   // Overall program span (earliest start → latest finish), rolled up from the
@@ -80,16 +100,8 @@ export default function WorkingCalendar({ siteId }) {
     setViewMonth(now.getMonth())
   }
 
-  const toggleDay = async (iso) => {
-    try {
-      if (holidaySet.has(iso)) {
-        await removeHoliday(siteId, iso)
-      } else {
-        await addHoliday(siteId, iso)
-      }
-    } catch {
-      toast.error('Could not update the calendar. Please try again.')
-    }
+  const toggleDay = (iso) => {
+    changeHolidays(holidaySet.has(iso) ? holidays.filter((h) => h !== iso) : [...holidays, iso])
   }
 
   const restDayLabel = describeWeekdays(restDays)
@@ -97,7 +109,7 @@ export default function WorkingCalendar({ siteId }) {
   // Adds the selected rest day(s) within a date range as non-working days.
   // Shared by the month-scoped and program-wide actions; `scopeLabel` is used
   // in the toasts (e.g. "in October" / "across the program").
-  const addRestDaysInRange = async (startISO, endISO, scopeLabel) => {
+  const addRestDaysInRange = (startISO, endISO, scopeLabel) => {
     if (restDays.size === 0) {
       toast.info('Select at least one weekday first.')
       return
@@ -110,12 +122,7 @@ export default function WorkingCalendar({ siteId }) {
       return
     }
 
-    try {
-      await addHolidays(siteId, toAdd)
-      toast.success(`Added ${toAdd.length} day${toAdd.length > 1 ? 's' : ''} (${restDayLabel}) ${scopeLabel}.`)
-    } catch {
-      toast.error('Could not add the days. Please try again.')
-    }
+    changeHolidays([...holidays, ...toAdd])
   }
 
   // Scoped to the visible month so the action is predictable (vs. silently
@@ -135,32 +142,8 @@ export default function WorkingCalendar({ siteId }) {
     return addRestDaysInRange(programRange.start, programRange.finish, 'across the program')
   }
 
-  const handleClearAll = async () => {
-    const confirmed = await confirm({
-      title: 'Clear all non-working days',
-      message: `Remove all ${plan.holidays.length} configured non-working day(s) for this project? This cannot be undone.`,
-      confirmLabel: 'Clear all',
-      tone: 'danger',
-    })
-    if (!confirmed) return
-
-    try {
-      await clearHolidays(siteId)
-      toast.success('All non-working days cleared.')
-    } catch {
-      toast.error('Could not clear the calendar. Please try again.')
-    }
-  }
-
-  const handleRemove = async (iso) => {
-    try {
-      await removeHoliday(siteId, iso)
-    } catch {
-      toast.error('Could not remove this day. Please try again.')
-    }
-  }
-
-  const sortedHolidays = plan.holidays // already stored sorted by the context
+  const handleClearAll = () => changeHolidays([])
+  const handleRemove = (iso) => changeHolidays(holidays.filter((h) => h !== iso))
 
   return (
     <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[1fr_320px]">
@@ -256,7 +239,28 @@ export default function WorkingCalendar({ siteId }) {
 
         <p className="mt-3 text-xs text-gray-400">
           Click any date to mark it as a non-working day, or click again to make it a working day.
+          Then press Save.
         </p>
+
+        <div className="mt-4 flex items-center justify-end gap-2 border-t border-gray-100 pt-4">
+          {dirty && <span className="mr-auto text-sm font-medium text-amber-600">You have unsaved changes</span>}
+          <button
+            type="button"
+            onClick={() => setDraft(null)}
+            disabled={!dirty || saving}
+            className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-600 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Discard
+          </button>
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={!dirty || saving}
+            className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-dark disabled:cursor-not-allowed disabled:bg-gray-200 disabled:text-gray-400"
+          >
+            {saving ? 'Saving...' : 'Save'}
+          </button>
+        </div>
       </div>
 
       {/* Holiday list / actions */}
@@ -264,7 +268,7 @@ export default function WorkingCalendar({ siteId }) {
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-semibold text-slate-900">Non-working days</h3>
           <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-medium text-gray-600">
-            {plan.holidays.length}
+            {holidays.length}
           </span>
         </div>
 
@@ -321,7 +325,7 @@ export default function WorkingCalendar({ siteId }) {
           <button
             type="button"
             onClick={handleClearAll}
-            disabled={plan.holidays.length === 0}
+            disabled={holidays.length === 0}
             className="rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-600 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
           >
             Clear all
@@ -335,13 +339,13 @@ export default function WorkingCalendar({ siteId }) {
         )}
 
         <div className="mt-5 border-t border-gray-100 pt-4">
-          {sortedHolidays.length === 0 ? (
+          {holidays.length === 0 ? (
             <p className="py-6 text-center text-sm text-gray-500">
               No non-working days configured yet.
             </p>
           ) : (
             <ul className="flex max-h-[360px] flex-col gap-1 overflow-y-auto pr-1">
-              {sortedHolidays.map((iso) => (
+              {holidays.map((iso) => (
                 <li
                   key={iso}
                   className="flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-gray-50"

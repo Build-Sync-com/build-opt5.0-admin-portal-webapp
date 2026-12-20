@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ChevronRightIcon, SearchIcon, WalletIcon } from '../../components/icons'
-import { usePlanning } from '../../context/PlanningContext'
+import { useSitePlan } from '../../context/PlanningContext'
 import { useSites } from '../../context/SitesContext'
 import { SITE_STATUSES, STATUS_STYLES, getShortLocation } from '../../data/sites'
 import { computeCosts, formatCurrency } from '../../data/planning'
@@ -14,7 +14,6 @@ import { computeCosts, formatCurrency } from '../../data/planning'
 // so the user can see where work remains before opening it.
 export default function CostingListPage() {
   const { sites, isLoading, error } = useSites()
-  const { getPlan } = usePlanning()
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('All')
 
@@ -73,7 +72,7 @@ export default function CostingListPage() {
       {!isLoading && !error && (
         <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {filteredSites.map((site) => (
-            <CostingProjectCard key={site.id} site={site} plan={getPlan(site.id)} />
+            <CostingProjectCard key={site.id} site={site} />
           ))}
 
           {filteredSites.length === 0 && (
@@ -90,7 +89,8 @@ export default function CostingListPage() {
 // A single project card. Shows the overall costed total rolled up from the
 // program plus a "costed / total activities" progress hint, so the list is
 // costing-oriented rather than a plain project list.
-function CostingProjectCard({ site, plan }) {
+function CostingProjectCard({ site }) {
+  const plan = useSitePlan(site.id)
   const tasks = plan.tasks
   const root = tasks.find((t) => t.parentId === null) ?? null
   const costs = useMemo(() => computeCosts(tasks), [tasks])

@@ -91,7 +91,10 @@ export default function ProgramWorkspacePage() {
         ))}
       </div>
 
-      {activeTab === 'Working Calendar' && <WorkingCalendar siteId={site.id} />}
+      {/* Kept on the page (just hidden) so unsaved calendar changes survive switching tabs. */}
+      <div className={activeTab === 'Working Calendar' ? '' : 'hidden'}>
+        <WorkingCalendar siteId={site.id} />
+      </div>
 
       {activeTab === 'Program' && <ProgramBuilder siteId={site.id} />}
     </div>

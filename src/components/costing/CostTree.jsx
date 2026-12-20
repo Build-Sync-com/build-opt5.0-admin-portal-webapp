@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ChevronDownIcon, ChevronRightIcon, PencilIcon } from '../icons'
-import { usePlanning } from '../../context/PlanningContext'
+import { usePlanning, useSitePlan } from '../../context/PlanningContext'
 import { useToast } from '../../context/ToastContext'
 import {
   LEAF_LEVEL,
@@ -32,10 +32,10 @@ function getLevelStyle(level) {
 // by computeCosts, so parents are read-only and can never drift from their
 // children. Editing a leaf cost re-runs the roll-up, updating every ancestor.
 export default function CostTree({ siteId }) {
-  const { getPlan, setTaskCost } = usePlanning()
+  const { setTaskCost } = usePlanning()
   const toast = useToast()
 
-  const plan = getPlan(siteId)
+  const plan = useSitePlan(siteId)
   const tasks = plan.tasks
   const root = useMemo(() => tasks.find((t) => t.parentId === null) ?? null, [tasks])
 
@@ -70,6 +70,14 @@ export default function CostTree({ siteId }) {
   const collapseAll = () => setExpanded(new Set())
 
   // --- No program planned yet ------------------------------------------------
+  if (!plan.loaded) {
+    return (
+      <p className={'mt-6 text-sm ' + (plan.error ? 'text-red-600' : 'text-gray-500')}>
+        {plan.error ? 'Failed to load the program. Please refresh the page.' : 'Loading program...'}
+      </p>
+    )
+  }
+
   if (!root) {
     return (
       <div className="mt-6 rounded-2xl border border-dashed border-gray-300 bg-white px-6 py-16 text-center">
