@@ -1,16 +1,10 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
-import { generateProjectId, sites as initialSites } from '../data/sites'
+import { apiFetch } from '../lib/api'
 
 const SitesContext = createContext(null)
 
-// Mock async boundary: every method below already behaves like a real API
-// call (returns a Promise, can reject). Only the body needs to change to a
-// real fetch/axios call once the backend exists - callers already await it.
-const MOCK_LATENCY_MS = 300
-
-function mockRequest(result) {
-  return new Promise((resolve) => setTimeout(() => resolve(result), MOCK_LATENCY_MS))
-}
+// Assigned users are not saved in the backend yet (step 3), so they live only in this page session.
+const withUsers = (site, previous) => ({ ...site, assignedUsers: previous?.assignedUsers ?? [] })
 
 export function SitesProvider({ children }) {
   const [sites, setSites] = useState([])
@@ -19,9 +13,9 @@ export function SitesProvider({ children }) {
 
   useEffect(() => {
     let cancelled = false
-    mockRequest(initialSites)
+    apiFetch('/sites')
       .then((data) => {
-        if (!cancelled) setSites(data)
+        if (!cancelled) setSites(data.map((site) => withUsers(site)))
       })
       .catch((err) => {
         if (!cancelled) setError(err)
@@ -41,23 +35,16 @@ export function SitesProvider({ children }) {
       error,
       getSite: (id) => sites.find((site) => site.id === id),
       addSite: async (site) => {
-        const newSite = {
-          status: 'Planning',
-          assignedUsers: [],
-          ...site,
-          id: crypto.randomUUID(),
-          projectId: site.projectId || generateProjectId(sites.length),
-        }
-        await mockRequest(null)
-        setSites((prev) => [...prev, newSite])
-        return newSite
+        const saved = withUsers(await apiFetch('/sites', { method: 'POST', body: site }))
+        setSites((prev) => [...prev, saved])
+        return saved
       },
       updateSite: async (id, updates) => {
-        await mockRequest(null)
-        setSites((prev) => prev.map((site) => (site.id === id ? { ...site, ...updates } : site)))
+        const saved = await apiFetch(`/sites/${id}`, { method: 'PUT', body: updates })
+        setSites((prev) => prev.map((site) => (site.id === id ? withUsers(saved, site) : site)))
       },
       deleteSite: async (id) => {
-        await mockRequest(null)
+        await apiFetch(`/sites/${id}`, { method: 'DELETE' })
         setSites((prev) => prev.filter((site) => site.id !== id))
       },
       addAssignedUser: async (siteId, assignment) => {
@@ -66,7 +53,6 @@ export function SitesProvider({ children }) {
           ...assignment,
           id: crypto.randomUUID(),
         }
-        await mockRequest(null)
         setSites((prev) =>
           prev.map((site) =>
             site.id === siteId ? { ...site, assignedUsers: [...site.assignedUsers, newAssignment] } : site,
@@ -75,7 +61,6 @@ export function SitesProvider({ children }) {
         return newAssignment
       },
       removeAssignedUser: async (siteId, assignmentId) => {
-        await mockRequest(null)
         setSites((prev) =>
           prev.map((site) =>
             site.id === siteId
